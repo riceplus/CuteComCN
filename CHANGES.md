@@ -1,0 +1,98 @@
+# CuteCom 中文 UTF-8 修复及中文化改动记录
+
+## 概述
+
+本补丁在 cutecom 原版 v0.50.0 基础上做了两大部分改动：
+
+1. **UTF-8 中文显示修复** — 解决串口接收到的中文显示为 `<0xNN>` 或 `���` 的问题
+2. **界面中文化** — 将全部 ~228 条 UI 字符串翻译为简体中文
+
+---
+
+## 改动详情
+
+### 1. `datadisplay.cpp` / `datadisplay.h` — UTF-8 显示修复
+
+#### 问题 1：逐字节 `isprint()` 导致中文不可见
+
+原 `constructDisplayLine()` 使用 `isprint(b)` 逐个字节判断是否可打印。UTF-8 多字节序列中每个字节 > 0x7F，`isprint()` 均返回 false，导致每个字节都被显示为 `<0xNN>` 转义形式。
+
+**修复**：将逐字节循环改为先用 `QString::fromUtf8()` 将字节数组完整解码为 Unicode `QString`，再用 `QChar::isPrint()` 逐字符判断。控制字符（`\r`、`\n`、`\t`）和 `<break>`（空字节）处理逻辑保持不变。
+
+```cpp
+QByteArray seg = inData.mid(start, i - start);
+QString decoded = QString::fromUtf8(seg);
+for (int k = 0; k < decoded.size(); ++k) {
+    QChar c = decoded.at(k);
+    ushort code = c.unicode();
+    if (c.isPrint()) {
+        line.data += c;
+    } else {
+        line.data += QStringLiteral("<0x%1>").arg(code, 4, 16, QChar('0'));
+    }
+}
+```
+
+#### 问题 2：跨数据块边界 UTF-8 序列被截断
+
+串口数据以不定长数据块到达（~70ms 定时刷新），一个中文字符的 3 个 UTF-8 字节可能被拆分到两次 `constructDisplayLine()` 调用中，导致每块解码时出现 U+FFFD（替换字符 `�`）。
+
+**修复**：在 `displayData()` 中添加跨块 UTF-8 边界拼接逻辑：
+
+- 新增成员 `QByteArray m_utf8LeftOver`（`datadisplay.h`）
+- 每次收到数据时，先将上一块留下的残缺字节拼接到当前数据前
+- 检查末尾是否有不完整的 UTF-8 多字节序列（有开头字节但缺少后续字节）
+- 如果有，截下残缺字节存入 `m_utf8LeftOver`，只把完整部分传给 `constructDisplayLine()`
+- 检测算法：从末尾反向遍历 continuation byte（0x80-0xBF），找到序列开头字节，计算期望字节数，与实际长度比较
+
+### 2. `main.cpp` — 添加翻译加载
+
+添加 `QTranslator` 加载逻辑，自动读取程序同目录下的 `cutecom_zh_CN.qm` 翻译文件。
+
+```cpp
+#include <QLibraryInfo>
+#include <QLocale>
+#include <QTranslator>
+
+QTranslator appTranslator;
+appTranslator.load(QStringLiteral("cutecom_zh_CN.qm"),
+                   QApplication::applicationDirPath());
+a.installTranslator(&appTranslator);
+```
+
+### 3. `ctrlcharacterspopup.cpp` — 编译修复
+
+Qt 5.15 中 `QPainterPath` 不再被 `QPainter` 隐式包含，添加显式 `#include <QPainterPath>`。
+
+### 4. `CMakeLists.txt` — 安装翻译文件
+
+添加安装规则，将 `cutecom_zh_CN.qm` 复制到可执行文件同目录：
+
+```cmake
+install(FILES ${CMAKE_SOURCE_DIR}/cutecom_zh_CN.qm DESTINATION ${binInstallDir})
+```
+
+### 5. `cutecom_zh_CN.ts` / `cutecom_zh_CN.qm` — 中文翻译
+
+- 用 `lupdate` 从源码 `.cpp` 和 `.ui` 文件提取全部 228 条可翻译字符串
+- 逐条翻译为简体中文，涵盖菜单、按钮、标签、提示信息、对话框等
+- 用 `lrelease` 编译为二进制的 `.qm` 文件
+
+### 6. `CuteCom.pro` — lupdate 支持
+
+添加 `.pro` 文件供 `lupdate` 工具提取字符串使用（非核心构建文件）。
+
+---
+
+## 关键文件清单
+
+| 文件 | 改动类型 |
+|------|----------|
+| `datadisplay.h` | 新增成员 `m_utf8LeftOver` |
+| `datadisplay.cpp` | 重写 `constructDisplayLine()` 和 `displayData()` |
+| `main.cpp` | 添加 `QTranslator` 加载 |
+| `ctrlcharacterspopup.cpp` | 添加缺失头文件 |
+| `CMakeLists.txt` | 添加 `.qm` 安装规则 |
+| `CuteCom.pro` | 新增，供 lupdate 使用 |
+| `cutecom_zh_CN.ts` | 新增，翻译源文件 |
+| `cutecom_zh_CN.qm` | 新增，编译后翻译文件 |
