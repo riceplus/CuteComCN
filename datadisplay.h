@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2015-2016 Meinhard Ritscher <cyc1ingsir@gmail.com>
+ * Copyright (c) 2026 riceplus <https://github.com/riceplus> (UTF-8 Chinese support & i18n)
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

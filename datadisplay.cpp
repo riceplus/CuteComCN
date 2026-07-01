@@ -4,6 +4,7 @@
  * Copyright (c) 2015 Antoine Calando <acalando@free.fr> (displaying Ctrl-characters and ascii for hex)
  * Copyright (c) 2016 Pauli Sundberg <https://github.com/susundberg> (Make several non-printable characters to be
  *grouped)
+ * Copyright (c) 2026 riceplus <https://github.com/riceplus> (UTF-8 Chinese support & i18n)
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

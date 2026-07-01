@@ -1,3 +1,13 @@
+#
+# Copyright (c) 2026 riceplus <https://github.com/riceplus>
+#
+# This file is part of CuteComCN.
+# Licensed under the GNU GPL version 3 (or any later version).
+# See LICENSE for details.
+#
+# Minimal .pro file for lupdate/lrelease translation workflow.
+#
+
 TEMPLATE = app
 TARGET = cutecom
 QT += widgets serialport network

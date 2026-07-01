@@ -1,3 +1,9 @@
+<!--
+  Copyright (c) 2026 riceplus <https://github.com/riceplus>
+  Licensed under the GNU GPL version 3 (or any later version).
+  See LICENSE for details.
+-->
+
 # CuteCom 中文 UTF-8 修复及中文化改动记录
 
 ## 概述

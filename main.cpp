@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2004-2009 Alexander Neundorf <neundorf@kde.org>
  * Copyright (c) 2015 Meinhard Ritscher <cyc1ingsir@gmail.com>
+ * Copyright (c) 2026 riceplus <https://github.com/riceplus> (i18n & QTranslator support)
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

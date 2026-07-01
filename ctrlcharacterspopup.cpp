@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017 Slawomir Pabian <sla.pab.dev@gmail.com>
+ * Copyright (c) 2026 riceplus <https://github.com/riceplus> (Qt 5.15 build fix)
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
