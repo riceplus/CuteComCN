@@ -104,10 +104,14 @@ void DataDisplay::displayDataFromBuffer(void)
     m_dataDisplay->moveCursor(QTextCursor::End);
     if (!m_displayHex) {
         m_dataDisplay->textCursor().beginEditBlock();
-        // append the data to end of the parent's TextEdit
-        // each part of the line with it's set format
         foreach (DisplayLine line, m_data) {
-            m_dataDisplay->textCursor().insertText(line.data, *m_format_data);
+            if (!line.segments.isEmpty()) {
+                for (const auto &seg : line.segments) {
+                    m_dataDisplay->textCursor().insertText(seg.text, seg.format);
+                }
+            } else if (!line.data.isEmpty()) {
+                m_dataDisplay->textCursor().insertText(line.data, *m_format_data);
+            }
         }
         m_dataDisplay->textCursor().endEditBlock();
     } else {
@@ -156,7 +160,8 @@ void DataDisplay::displayData(const QByteArray &data)
 {
     m_timestamp = QTime::currentTime();
 
-    QByteArray fullInput = m_utf8LeftOver + data;
+    QByteArray fullInput = m_ansiLeftOver + m_utf8LeftOver + data;
+    m_ansiLeftOver.clear();
     m_utf8LeftOver.clear();
 
     int len = fullInput.size();
@@ -189,6 +194,35 @@ void DataDisplay::displayData(const QByteArray &data)
 
     QByteArray input = fullInput.left(completeEnd);
 
+    // Detect and save incomplete ANSI escape sequences at the end of input
+    {
+        int ansiStart = -1;
+        for (int i = input.size() - 1; i >= 0; --i) {
+            unsigned char b = (unsigned char)input.at(i);
+            if (b == 0x1B) {
+                ansiStart = i;
+                break;
+            }
+            if (b == '[' || b == ';' || (b >= '0' && b <= '9'))
+                continue;
+            break;
+        }
+        if (ansiStart >= 0) {
+            bool complete = false;
+            for (int j = ansiStart + 2; j < input.size(); ++j) {
+                unsigned char c = (unsigned char)input.at(j);
+                if (c >= 0x40 && c <= 0x7E) {
+                    complete = true;
+                    break;
+                }
+            }
+            if (!complete) {
+                m_ansiLeftOver = input.mid(ansiStart);
+                input = input.left(ansiStart);
+            }
+        }
+    }
+
     if (m_displayHex) {
         bool isFirst = m_data.isEmpty();
         bool redisplay = formatHexData(input);
@@ -218,6 +252,52 @@ void DataDisplay::displayData(const QByteArray &data)
         m_bufferingIncomingDataTimer.start(70);
 }
 
+static void applySgr(const QString &paramStr, QTextCharFormat &fmt)
+{
+    if (paramStr.isEmpty()) {
+        fmt = QTextCharFormat();
+        return;
+    }
+    QStringList parts = paramStr.split(';');
+    for (const QString &p : parts) {
+        bool ok;
+        int val = p.toInt(&ok);
+        if (!ok) continue;
+
+        switch (val) {
+        case 0:  fmt = QTextCharFormat(); break;
+        case 1:  fmt.setFontWeight(QFont::Bold); break;
+        case 22: fmt.setFontWeight(QFont::Normal); break;
+        case 30: fmt.setForeground(QColor(Qt::black)); break;
+        case 31: fmt.setForeground(QColor(Qt::red)); break;
+        case 32: fmt.setForeground(QColor(Qt::green)); break;
+        case 33: fmt.setForeground(QColor(Qt::darkYellow)); break;
+        case 34: fmt.setForeground(QColor(Qt::blue)); break;
+        case 35: fmt.setForeground(QColor(Qt::magenta)); break;
+        case 36: fmt.setForeground(QColor(Qt::cyan)); break;
+        case 37: fmt.setForeground(QColor(Qt::white)); break;
+        case 39: fmt.setForeground(QBrush()); break;
+        case 90: fmt.setForeground(QColor(Qt::darkGray)); break;
+        case 91: fmt.setForeground(QColor(255, 85, 85)); break;
+        case 92: fmt.setForeground(QColor(85, 255, 85)); break;
+        case 93: fmt.setForeground(QColor(255, 255, 85)); break;
+        case 94: fmt.setForeground(QColor(85, 85, 255)); break;
+        case 95: fmt.setForeground(QColor(255, 85, 255)); break;
+        case 96: fmt.setForeground(QColor(85, 255, 255)); break;
+        case 97: fmt.setForeground(QColor(Qt::white)); break;
+        case 40: fmt.setBackground(QColor(Qt::black)); break;
+        case 41: fmt.setBackground(QColor(Qt::red)); break;
+        case 42: fmt.setBackground(QColor(Qt::green)); break;
+        case 43: fmt.setBackground(QColor(Qt::darkYellow)); break;
+        case 44: fmt.setBackground(QColor(Qt::blue)); break;
+        case 45: fmt.setBackground(QColor(Qt::magenta)); break;
+        case 46: fmt.setBackground(QColor(Qt::cyan)); break;
+        case 47: fmt.setBackground(QColor(Qt::white)); break;
+        case 49: fmt.setBackground(QBrush()); break;
+        }
+    }
+}
+
 /*!
  * \brief OutputTerminal::constructDisplayLine
  * \param inData
@@ -225,6 +305,7 @@ void DataDisplay::displayData(const QByteArray &data)
 void DataDisplay::constructDisplayLine(const QByteArray &inData)
 {
     DisplayLine line;
+    QTextCharFormat currentFmt = m_ansiFormatState;
 
     if (m_previous_ended_with_nl) {
         m_timestamps->append(m_timestamp);
@@ -239,29 +320,67 @@ void DataDisplay::constructDisplayLine(const QByteArray &inData)
             if (i > start) {
                 QByteArray seg = inData.mid(start, i - start);
                 QString decoded = QString::fromUtf8(seg);
+                QString plainBuf;
+                int segStart = 0;
                 for (int k = 0; k < decoded.size(); ++k) {
                     QChar c = decoded.at(k);
                     ushort code = c.unicode();
+
+                    if (code == 0x001B) {
+                        if (plainBuf.size() > segStart) {
+                            TextSegment ts;
+                            ts.text = plainBuf.mid(segStart);
+                            ts.format = currentFmt;
+                            line.segments.append(ts);
+                        }
+                        int pos = k + 1;
+                        if (pos < decoded.size() && decoded.at(pos) == '[') {
+                            pos++;
+                            int ps = pos;
+                            while (pos < decoded.size()) {
+                                QChar tc = decoded.at(pos);
+                                if (tc == 'm') {
+                                    QString params = decoded.mid(ps, pos - ps);
+                                    applySgr(params, currentFmt);
+                                    break;
+                                }
+                                if (tc.isLetter() || tc == '~' || tc == '"')
+                                    break;
+                                pos++;
+                            }
+                        }
+                        k = pos;
+                        segStart = plainBuf.size();
+                        continue;
+                    }
+
                     if (code == '\r') {
                         if (m_displayCtrlCharacters)
-                            line.data += QChar(0x240D);
+                            plainBuf += QChar(0x240D);
                         if (m_linebreakChar == '\r')
-                            line.data += '\n';
+                            plainBuf += '\n';
                     } else if (code == '\n') {
                         if (m_displayCtrlCharacters)
-                            line.data += QChar(0x240A);
+                            plainBuf += QChar(0x240A);
                         if (m_linebreakChar == '\n')
-                            line.data += '\n';
+                            plainBuf += '\n';
                     } else if (code == '\t') {
                         if (m_displayCtrlCharacters)
-                            line.data += QChar(0x21E5);
-                        line.data += '\t';
+                            plainBuf += QChar(0x21E5);
+                        plainBuf += '\t';
                     } else if (c.isPrint()) {
-                        line.data += c;
+                        plainBuf += c;
                     } else {
-                        line.data += QStringLiteral("<0x%1>").arg(code, 4, 16, QChar('0'));
+                        plainBuf += QStringLiteral("<0x%1>").arg(code, 4, 16, QChar('0'));
                     }
                 }
+                if (plainBuf.size() > segStart) {
+                    TextSegment ts;
+                    ts.text = plainBuf.mid(segStart);
+                    ts.format = currentFmt;
+                    line.segments.append(ts);
+                }
+                line.data += plainBuf;
             }
 
             if (isNull) {
@@ -272,18 +391,21 @@ void DataDisplay::constructDisplayLine(const QByteArray &inData)
                 }
                 i--;
                 if (cnt <= 999) {
-                    if (cnt == 1)
-                        line.data += QStringLiteral("<break>\n");
-                    else
-                        line.data += QStringLiteral("<break x %1>\n").arg(cnt, 3, 10, QChar('0'));
+                    QString bt = (cnt == 1) ? QStringLiteral("<break>\n")
+                                            : QStringLiteral("<break x %1>\n").arg(cnt, 3, 10, QChar('0'));
+                    line.data += bt;
+                    line.segments.append({bt, QTextCharFormat()});
                 } else {
                     line.data += QStringLiteral("<break x 999>\n");
+                    line.segments.append({QStringLiteral("<break x 999>\n"), QTextCharFormat()});
                     int remaining = cnt - 999;
                     m_data.append(line);
                     line = DisplayLine();
                     m_timestamps->append(m_timestamp);
                     if (remaining > 0) {
-                        line.data += QStringLiteral("<break x %1>\n").arg(remaining, 3, 10, QChar('0'));
+                        QString bt = QStringLiteral("<break x %1>\n").arg(remaining, 3, 10, QChar('0'));
+                        line.data += bt;
+                        line.segments.append({bt, QTextCharFormat()});
                     }
                 }
                 if (i < inData.size() - 1) {
@@ -300,6 +422,7 @@ void DataDisplay::constructDisplayLine(const QByteArray &inData)
         m_data.append(line);
         m_previous_ended_with_nl = line.data.endsWith('\n');
     }
+    m_ansiFormatState = currentFmt;
 }
 
 void DataDisplay::setDisplayTime(bool displayTime) { m_dataDisplay->setDisplayTime(displayTime); }

@@ -24,6 +24,7 @@
 #define DATADISPLAY_H
 
 #include <QPlainTextEdit>
+#include <QTextCharFormat>
 #include <QTime>
 #include <QTimer>
 
@@ -37,7 +38,12 @@ class DataDisplay : public QWidget
 {
     Q_OBJECT
 
+    struct TextSegment {
+        QString text;
+        QTextCharFormat format;
+    };
     struct DisplayLine {
+        QList<TextSegment> segments;
         QString data;
         QString trailer;
     };
@@ -97,6 +103,8 @@ private:
      */
     QByteArray m_hexLeftOver;
     QByteArray m_utf8LeftOver;
+    QByteArray m_ansiLeftOver;
+    QTextCharFormat m_ansiFormatState;
 
     /**
      * Data is displayed as hexadecimal values.

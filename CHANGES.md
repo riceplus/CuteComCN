@@ -4,14 +4,15 @@
   See LICENSE for details.
 -->
 
-# CuteCom 中文 UTF-8 修复及中文化改动记录
+# CuteCom 中文 UTF-8 修复 & ANSI 颜色解析 & 中文化
 
 ## 概述
 
-本补丁在 cutecom 原版 v0.50.0 基础上做了两大部分改动：
+本补丁在 cutecom 原版 v0.50.0 基础上做了三大改动：
 
 1. **UTF-8 中文显示修复** — 解决串口接收到的中文显示为 `<0xNN>` 或 `���` 的问题
-2. **界面中文化** — 将全部 ~228 条 UI 字符串翻译为简体中文
+2. **ANSI 颜色解析** — 解析 SGR 转义序列，让彩色串口输出（如 RT-Thread 日志）在终端中正确渲染
+3. **界面中文化** — 将全部 ~228 条 UI 字符串翻译为简体中文
 
 ---
 
@@ -90,12 +91,52 @@ install(FILES ${CMAKE_SOURCE_DIR}/cutecom_zh_CN.qm DESTINATION ${binInstallDir})
 
 ---
 
+### 7. `datadisplay.cpp` / `datadisplay.h` — ANSI 颜色解析
+
+#### 问题
+
+RT-Thread 等嵌入式系统的串口日志使用 ANSI SGR 转义序列（如 `ESC[32m` 绿色、`ESC[0m` 重置）来标记日志级别。Cutecom 原版不解析这些序列，将 ESC 字符显示为 `<0x001b>`，其后参数（`[32m` 等）作为普通文本显示，造成视觉干扰。
+
+#### 修复
+
+在 `constructDisplayLine()` 字符循环中添加 ANSI CSI 序列解析器：
+
+- 检测 U+001B (ESC) 字符，跳过整个 `ESC[<params>m` 序列
+- 解析 SGR 参数（颜色、粗体），实时更新 `QTextCharFormat`
+- 新增 `TextSegment` 结构体，替代单一 `QString` 存储渲染文本：每个文本片段携带独立的格式信息
+- `displayDataFromBuffer()` 按 `TextSegment.format` 逐段调用 `QTextCursor::insertText()` 实现彩色渲染
+
+#### 跨数据块边界处理
+
+串口数据以不定长数据块到达，ANSI 序列同样可能被拆分到多次调用中。采用与 UTF-8 类似的方案：
+
+- **成员 `m_ansiLeftOver`**：当输入末尾存在不完整 ANSI 序列（以 `ESC` 开头但缺失终止字母）时，截下尾部字节缓冲，下轮前置拼接
+- **成员 `m_ansiFormatState`**：每次 `constructDisplayLine()` 结束时将当前格式状态写回此成员，下次调用恢复；即使一个完整序列在某数据块中解析、正文在下一数据块到达，颜色也能正确延续
+- 处理顺序：先 UTF-8 截断，再 ANSI 截断，两者互不干扰
+
+支持的 SGR 参数：
+
+| 参数 | 效果 |
+|------|------|
+| 0 | 重置 |
+| 1 | 粗体 |
+| 22 | 正常粗细 |
+| 30-37 | 标准前景色（黑、红、绿、黄、蓝、紫、青、白） |
+| 38-39 | 默认前景色 |
+| 40-47 | 标准背景色 |
+| 49 | 默认背景色 |
+| 90-97 | 亮色前景（暗灰、亮红、亮绿等） |
+
+不支持：256 色、真彩色、斜体、下划线等（可后续扩展）。
+
+---
+
 ## 关键文件清单
 
 | 文件 | 改动类型 |
 |------|----------|
-| `datadisplay.h` | 新增成员 `m_utf8LeftOver` |
-| `datadisplay.cpp` | 重写 `constructDisplayLine()` 和 `displayData()` |
+| `datadisplay.h` | 新增成员 `m_utf8LeftOver`、`m_ansiLeftOver`、`m_ansiFormatState`；新增结构体 `TextSegment`；`DisplayLine` 增加 `segments` 字段 |
+| `datadisplay.cpp` | 重写 `constructDisplayLine()` 和 `displayData()`；添加 ANSI SGR 解析器 |
 | `main.cpp` | 添加 `QTranslator` 加载 |
 | `ctrlcharacterspopup.cpp` | 添加缺失头文件 |
 | `CMakeLists.txt` | 添加 `.qm` 安装规则 |
